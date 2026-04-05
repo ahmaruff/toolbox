@@ -66,7 +66,7 @@ composer require jenssegers/agent
     ```php
     ....
 
-    $this->app->bind(LogService::class, function ($app) {
+    $this->app->singleton(LogService::class, function ($app) {
         return new LogService(
             agentService: $app->make(AgentService::class)
         );
