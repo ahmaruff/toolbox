@@ -55,8 +55,8 @@ class LogService
                 'status' => self::STATUS_SUCCESS,
                 'level' => self::LEVEL_INFO,
                 'code' => 200,
-                'task' => 'process_data',
-                'message' => 'Data processing completed',
+                'task' => 'default_task',
+                'message' => 'Success',
                 'duration_ms' => 0,
             ],
 
@@ -148,9 +148,11 @@ class LogService
             'ip' => gethostbyname(gethostname()),
             'data' => null,
             'agent' => [
-                'browser' => php_uname('s'),
-                'platform' => PHP_OS,
                 'device' => 'cli',
+                'platform' => PHP_OS,
+                'platform_version' => null,
+                'browser' => php_uname('s'),
+                'browser_version' => null,
             ],
         ];
 
@@ -177,7 +179,8 @@ class LogService
             $this->logData['request']['data'] = $this->sanitizeRequestData($request->all());
         }
 
-        if ($user = Auth::user()) {
+        $user = Auth::user();
+        if ($user) {
             $this->logData['user']['id'] = $user->id;
             $this->logData['user']['email'] = $user->email;
         }
@@ -187,27 +190,43 @@ class LogService
 
     public function response($response): self
     {
-        if (is_array($response)) {
-            $response = $this->sanitizeRequestData($response);
+        if ($response instanceof \Illuminate\Http\JsonResponse) {
+            $response = $response->getData(true);
         }
 
-        $this->logData['response']['data'] = $response;
+        if (is_array($response)) {
+            $this->logData['response']['data'] = $this->sanitizeRequestData($response);
+        } else {
+            $this->logData['response']['data'] = is_string($response)
+                ? substr($response, 0, 500) . '...'
+                : $response;
+        }
 
         return $this;
     }
 
     public function error(\Throwable $error): self
     {
-        $this->logData['error']['message'] = $error->getMessage();
-        $this->logData['error']['file'] = $error->getFile();
-        $this->logData['error']['line'] = $error->getLine();
-        $this->logData['error']['type'] = class_basename($error);
-        $this->logData['error']['class'] = get_class($error);
+        $this->logData['meta']['status'] = self::STATUS_ERROR;
+        $this->logData['meta']['level'] = self::LEVEL_ERROR;
 
-        // Only include trace in development
-        if (! app()->isProduction()) {
-            $this->logData['error']['trace'] = $error->getTraceAsString();
-        }
+        // Just the first 3 calls to see the immediate cause
+        $stack = collect($error->getTrace())->take(3)->map(function ($frame) {
+            return sprintf(
+                "%s:%s (%s)",
+                $frame['file'] ?? 'internal',
+                $frame['line'] ?? '0',
+                $frame['function'] ?? 'unknown'
+            );
+        })->toArray();
+
+        $this->logData['error'] = [
+            'message' => $error->getMessage(),
+            'file'    => $error->getFile(),
+            'line'    => $error->getLine(),
+            'type'    => class_basename($error),
+            'stack'   => $stack
+        ];
 
         return $this;
     }
@@ -250,7 +269,7 @@ class LogService
         }
 
         // Clean up empty nested objects
-        $this->logData = $this->removeEmptyObjects($this->logData);
+        // $this->logData = $this->removeEmptyObjects($this->logData);
 
         if (empty($this->logData['meta']['task'])) {
             $this->logData['meta']['task'] = $this->getDefaultTaskName();
@@ -268,10 +287,37 @@ class LogService
         return true;
     }
 
-    private function sanitizeRequestData(array $data): array
+    private function sanitizeRequestData(array $data, int $depth = 0): array
     {
-        // Remove sensitive fields
-        unset($data['password'], $data['password_confirmation'], $data['token'], $data['access_token'], $data['credentials']);
+        // Limit recursion depth to prevent memory issues
+        if ($depth > 5) {
+            return ['... [MAX DEPTH REACHED]'];
+        }
+
+        $sensitive = ['password', 'password_confirmation', 'token', 'access_token', 'credentials', 'secret'];
+
+        // Limit the number of keys we log (e.g., if someone sends an array of 1000 items)
+        if (count($data) > 50) {
+            $data = array_slice($data, 0, 50, true);
+            $data['... [ADDITIONAL KEYS TRUNCATED]'] = true;
+        }
+
+        foreach ($data as $key => $value) {
+            // 1. Remove Sensitive Fields
+            if (in_array(strtolower($key), $sensitive)) {
+                $data[$key] = '[FILTERED]';
+                continue;
+            }
+
+            // 2. Handle Nested Arrays
+            if (is_array($value)) {
+                $data[$key] = $this->sanitizeRequestData($value, $depth + 1);
+            }
+            // 3. Truncate Long Strings
+            elseif (is_string($value) && strlen($value) > 500) {
+                $data[$key] = substr($value, 0, 500) . '... [TRUNCATED]';
+            }
+        }
 
         return $data;
     }
@@ -301,23 +347,17 @@ class LogService
 
     private function getDefaultTaskName(): ?string
     {
-        $backtrace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3);
-
-        // Skip LogService itself and the direct caller
-        if (! isset($backtrace[2])) {
-            return null;
+        // 1. Try to get the Laravel Route Name (e.g., 'orders.store')
+        if ($this->request && $this->request->route()) {
+            return $this->request->route()->getName() ?? $this->request->path();
         }
 
-        $caller = $backtrace[2];
-
-        if (isset($caller['class'])) {
-            $class = class_basename($caller['class']);
-            $method = $caller['function'] ?? 'unknown';
-
-            return "{$class}_{$method}";
+        // 2. If CLI, get the command name
+        if (app()->runningInConsole()) {
+            return $_SERVER['argv'][1] ?? 'cli_command';
         }
 
-        return 'unknown_task';
+        return 'default_task';
     }
 
     public function detectContext($request = null): self
