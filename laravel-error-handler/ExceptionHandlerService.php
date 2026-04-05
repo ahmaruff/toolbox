@@ -28,20 +28,25 @@ class ExceptionHandlerService
 
     public function handle(Throwable $e)
     {
-        // Let Laravel handle web requests with default behavior
+        $exceptionClass = get_class($e);
+        $config = $this->exceptionMap[$exceptionClass] ?? $this->exceptionMap['default'];
+
+        // 1. ALWAYS Log the exception, regardless of Web or API
+        $this->saveLog(
+            $e,
+            $config['log_level'],
+            $config['log_task'],
+            $config['log_status'],
+            $config['code']
+        );
+
+        // 2. Only return the custom JSON response if the request expects it
         if (! $this->shouldReturnJsonResponse()) {
             return null;
         }
 
-        $exceptionClass = get_class($e);
-
-        // Check if we have a specific handler for this exception
-        if (isset($this->exceptionMap[$exceptionClass])) {
-            return $this->renderMappedException($e, $this->exceptionMap[$exceptionClass]);
-        }
-
-        // Default fallback
-        return $this->renderMappedException($e, $this->exceptionMap['default']);
+        // 3. Otherwise, render the formatted JSON for API/Ajax
+        return $this->renderMappedException($e, $config);
     }
 
     private function shouldReturnJsonResponse(): bool
@@ -73,15 +78,6 @@ class ExceptionHandlerService
         if (! app()->isProduction()) {
             $data['error_detail'] = $this->getErrorDetail($e);
         }
-
-        // Log the exception
-        $this->saveLog(
-            $e,
-            $config['log_level'],
-            $config['log_task'],
-            $config['log_status'],
-            $config['code']
-        );
 
         return RespFmt::render($config['log_status'], $config['code'], $config['message'], $data);
     }
@@ -197,7 +193,7 @@ class ExceptionHandlerService
 
             ValidationException::class => [
                 'status' => RespFmt::FAIL,
-                'code' => RespFmt::HTTP_BAD_REQUEST,
+                'code' => RespFmt::HTTP_UNPROCESSABLE_ENTITY,
                 'message' => "Whoops! It seems the data you entered didn't pass our validation checks. There might be some errors or missing fields",
                 'log_level' => LogService::LEVEL_INFO,
                 'log_task' => 'validation_exception_handling',
