@@ -207,9 +207,6 @@ class LogService
 
     public function error(\Throwable $error): self
     {
-        $this->logData['meta']['status'] = self::STATUS_ERROR;
-        $this->logData['meta']['level'] = self::LEVEL_ERROR;
-
         // Just the first 3 calls to see the immediate cause
         $stack = collect($error->getTrace())->take(3)->map(function ($frame) {
             return sprintf(

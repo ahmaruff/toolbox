@@ -102,6 +102,10 @@ class RequestLoggingMiddleware
 
     private function logRequestCycle(Request $request, Response $response): void
     {
+        if (app()->bound('is_logged')) {
+            return;
+        }
+
         $statusCode = $response->getStatusCode();
         $isApiRequest = $request->is('api/*');
 
