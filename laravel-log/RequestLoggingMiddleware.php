@@ -94,10 +94,8 @@ class RequestLoggingMiddleware
 
     private function isStaticAsset(Request $request): bool
     {
-        return $request->is('*.css') || $request->is('*.js') ||
-            $request->is('*.png') || $request->is('*.jpg') ||
-            $request->is('*.gif') || $request->is('*.ico') ||
-            $request->is('*.svg') || $request->is('*.woff*');
+        $extensions = 'css|js|mjs|png|jpg|jpeg|gif|ico|svg|webp|avif|woff|woff2|ttf|pdf|mp4';
+        return preg_match('/\.(' . $extensions . ')($|\?)/i', $request->fullUrl());
     }
 
     private function logRequestCycle(Request $request, Response $response): void
