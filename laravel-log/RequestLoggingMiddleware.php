@@ -27,37 +27,40 @@ class RequestLoggingMiddleware
         app()->instance('request_id', $requestId);
         $request->headers->set('X-Request-ID', $requestId);
 
-        $shouldLog = $this->shouldLogRequest($request);
-
-        if (! $shouldLog) {
-            return $next($request);
-        }
-
+        // Jalankan request dulu biar dapet response-nya
         $response = $next($request);
 
-        $this->logRequestCycle($request, $response);
+        // Cek apakah perlu di-log
+        if ($this->shouldLogRequest($request, $response)) {
+            $this->logRequestCycle($request, $response);
+        }
+
+        // Tambahin X-Request-ID ke response
+        $response->headers->set('X-Request-ID', $requestId);
 
         return $response;
     }
 
-    private function shouldLogRequest(Request $request): bool
+    private function shouldLogRequest(Request $request, Response $response): bool
     {
-        // Skip logging for specific URLs
-        if ($request->is('api') || $request->is('api/logs') || $request->is('api/logs/*')) {
+        // 1. Skip route log sendiri
+        if ($request->is('api/logs*') || $request->is('api')) {
             return false;
         }
 
-        // Always log API Request
+        // 2. Kalau API Request
         if ($request->is('api/*')) {
-            return true;
+            // Selalu log kalau bukan GET (POST, PUT, DELETE, dll)
+            if (!$request->isMethod('GET')) {
+                return true;
+            }
+
+            // Kalau GET, log cuma kalau error (>= 400)
+            return $response->getStatusCode() >= 400;
         }
 
-        // Log important web requests
-        if ($this->isImportantWebRequest($request)) {
-            return true;
-        }
-
-        return false;
+        // 3. Log important web requests
+        return $this->isImportantWebRequest($request);
     }
 
     private function isImportantWebRequest(Request $request): bool
@@ -73,8 +76,8 @@ class RequestLoggingMiddleware
         }
 
         $match = [
-            'api/auth/login*',
-            'api/auth/logout*',
+            'auth/login*',
+            'auth/logout*',
         ];
 
         if ($request->is($match)) {
